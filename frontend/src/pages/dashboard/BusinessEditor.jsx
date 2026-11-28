@@ -1554,7 +1554,22 @@ export default function BusinessEditor() {
                         tafuta.ke/site/{formData.businessTag}
                       </a>
                     ) : !websiteEnabled && (
-                      <p className="text-xs text-muted-foreground">Website is not accessible to visitors</p>
+                      <>
+                        <p className="text-xs text-muted-foreground">
+                          Website is not accessible to visitors. No need to turn it on to show the customer.
+                          Use the private preview instead (only the owner and Tafuta staff can see it).
+                        </p>
+                        {formData.businessTag && (
+                          <a
+                            href={`/site/${formData.businessTag}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-semibold text-blue-600 hover:underline"
+                          >
+                            Preview website (private)
+                          </a>
+                        )}
+                      </>
                     )}
                   </div>
                   <button
@@ -1590,6 +1605,16 @@ export default function BusinessEditor() {
                   <div>
                     <p className="text-sm font-semibold">Website is Off</p>
                     <p className="text-xs text-muted-foreground">Activate hosting to make your website public</p>
+                    {formData.businessTag && (
+                      <a
+                        href={`/site/${formData.businessTag}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold text-blue-600 hover:underline"
+                      >
+                        Preview your website (only you can see it)
+                      </a>
+                    )}
                   </div>
                   <Button
                     type="button"

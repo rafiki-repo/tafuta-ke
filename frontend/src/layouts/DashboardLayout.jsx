@@ -1,6 +1,7 @@
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { Home, Building2, CreditCard, FileText, User } from 'lucide-react';
 import { Header } from '@/components/Header';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import useAuthStore from '@/store/useAuthStore';
 
 export default function DashboardLayout() {
@@ -51,7 +52,9 @@ export default function DashboardLayout() {
           </aside>
 
           <main className="flex-1">
-            <Outlet />
+            <ErrorBoundary resetKey={location.pathname}>
+              <Outlet />
+            </ErrorBoundary>
           </main>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Users, Building2, BarChart3, CreditCard, Tags, Layers, FileText, Settings, Menu, X } from 'lucide-react';
 import { Header } from '@/components/Header';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import useAuthStore from '@/store/useAuthStore';
 
 export default function AdminLayout() {
@@ -77,7 +78,9 @@ export default function AdminLayout() {
           </aside>
 
           <main className="flex-1">
-            <Outlet />
+            <ErrorBoundary resetKey={location.pathname}>
+              <Outlet />
+            </ErrorBoundary>
           </main>
         </div>
       </div>

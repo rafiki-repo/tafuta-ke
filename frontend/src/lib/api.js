@@ -28,7 +28,12 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    // A 401 from a sign-in endpoint means "wrong password / code", not
+    // "session expired". Redirecting there would hard-reload the login page
+    // and wipe the error message, so the user never learns what went wrong.
+    const url = error.config?.url || '';
+    const isAuthAttempt = /^\/?auth\/(login|register|request-otp|verify-otp)/.test(url);
+    if (error.response?.status === 401 && !isAuthAttempt) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       setPostLoginRedirect(window.location.pathname + window.location.search);
