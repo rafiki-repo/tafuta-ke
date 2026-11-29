@@ -21,6 +21,20 @@ export function formatDate(date) {
   }).format(new Date(date));
 }
 
+/**
+ * Convert common local formats to +254XXXXXXXXX (mirrors the backend's
+ * normalizePhone): "0712 345 678", "254712345678", "712345678" → "+254712345678".
+ */
+export function normalizePhone(phone) {
+  if (typeof phone !== 'string') return phone;
+  let p = phone.trim().replace(/[\s\-().]/g, '');
+  if (p.startsWith('00')) p = `+${p.slice(2)}`;
+  if (/^0[17]\d{8}$/.test(p)) return `+254${p.slice(1)}`;
+  if (/^254[17]\d{8}$/.test(p)) return `+${p}`;
+  if (/^[17]\d{8}$/.test(p)) return `+254${p}`;
+  return p;
+}
+
 export function formatPhoneNumber(phone) {
   if (!phone) return '';
   // Format +254712345678 to +254 712 345 678

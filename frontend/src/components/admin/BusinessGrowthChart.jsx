@@ -3,7 +3,7 @@ import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip,
 } from 'recharts';
-import { format, parseISO } from 'date-fns';
+import { format, isValid, parseISO } from 'date-fns';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Alert, AlertDescription } from '@/components/ui/Alert';
@@ -14,13 +14,16 @@ const CHART_COLOR = 'hsl(var(--primary))';
 const GRID_COLOR = 'hsl(var(--border))';
 const AXIS_COLOR = 'hsl(var(--muted-foreground))';
 
+// date-fns format() throws on an invalid date, and a throw during render
+// blanks the whole page — so never let a bad period reach it.
 function formatPeriod(period, granularity) {
-  const date = parseISO(period);
+  const date = typeof period === 'string' ? parseISO(period) : null;
+  if (!date || !isValid(date)) return '—';
   return granularity === 'week' ? format(date, 'MMM d') : format(date, 'MMM yyyy');
 }
 
 function formatCount(value) {
-  return value.toLocaleString();
+  return Number(value || 0).toLocaleString();
 }
 
 function ChartTooltip({ active, payload, granularity, view }) {
@@ -54,7 +57,8 @@ export function BusinessGrowthChart({ variant = 'full' }) {
     setError(null);
     try {
       const res = await adminAPI.getBusinessGrowth({ granularity });
-      setGrowth(res.data.data.growth);
+      const rows = res.data?.data?.growth;
+      setGrowth(Array.isArray(rows) ? rows.filter((r) => typeof r?.period === 'string') : []);
     } catch {
       setError('Failed to load business growth data.');
     } finally {

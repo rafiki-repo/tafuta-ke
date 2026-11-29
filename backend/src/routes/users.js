@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { requireAuth } from '../middleware/auth.js';
 import { success, error } from '../utils/response.js';
-import { isValidEmail, isValidKenyanPhone } from '../utils/validation.js';
+import { isValidEmail, isValidKenyanPhone, normalizePhone } from '../utils/validation.js';
 import { getUserBusinesses } from '../utils/permissions.js';
 import pool from '../config/database.js';
 import config from '../config/index.js';
@@ -307,7 +307,7 @@ router.patch('/me/consent', requireAuth, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 router.post('/me/request-phone-change', requireAuth, async (req, res, next) => {
   try {
-    const { phone } = req.body;
+    const phone = normalizePhone(req.body.phone);
     if (!phone || !isValidKenyanPhone(phone)) {
       return res.status(400).json(error('Valid Kenyan phone number required (+254...)', 'VALIDATION_ERROR'));
     }
@@ -335,7 +335,8 @@ router.post('/me/request-phone-change', requireAuth, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 router.post('/me/confirm-phone-change', requireAuth, async (req, res, next) => {
   try {
-    const { phone, otp } = req.body;
+    const phone = normalizePhone(req.body.phone);
+    const { otp } = req.body;
     if (!phone || !otp) {
       return res.status(400).json(error('Phone and OTP required', 'VALIDATION_ERROR'));
     }

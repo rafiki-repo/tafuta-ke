@@ -383,11 +383,15 @@ router.get('/analytics/business-growth', async (req, res, next) => {
     // shifting bucket boundaries by hours (enough to flip a business into
     // the wrong week/month).
     const result = await pool.query(
-      `SELECT TO_CHAR(DATE_TRUNC($1, approved_at), 'YYYY-MM-DD') AS period, COUNT(*) AS count
+      // Businesses activated without going through the approve endpoint can
+      // have approved_at = NULL; fall back to status_changed_at / created_at
+      // so they never produce a NULL period (which crashed the chart).
+      `SELECT TO_CHAR(DATE_TRUNC($1, COALESCE(approved_at, status_changed_at, created_at)), 'YYYY-MM-DD') AS period,
+              COUNT(*) AS count
        FROM businesses
        WHERE status = 'active'
-       GROUP BY DATE_TRUNC($1, approved_at)
-       ORDER BY DATE_TRUNC($1, approved_at) ASC`,
+       GROUP BY 1
+       ORDER BY 1 ASC`,
       [granularity]
     );
 
@@ -1516,12 +1520,17 @@ router.patch('/businesses/:id/status', requireRole('admin'), async (req, res, ne
         return res.status(400).json(error('Business already has this status', 'VALIDATION_ERROR'));
       }
 
+      // Activating via this endpoint must also stamp approved_at (if never
+      // approved before) — the analytics growth chart buckets by approved_at.
       const result = await client.query(
         `UPDATE businesses
-         SET status = $1, status_changed_at = NOW(), updated_at = NOW()
+         SET status = $1::varchar,
+             approved_at = CASE WHEN $1::varchar = 'active' THEN COALESCE(approved_at, NOW()) ELSE approved_at END,
+             approved_by = CASE WHEN $1::varchar = 'active' AND approved_at IS NULL THEN $3::uuid ELSE approved_by END,
+             status_changed_at = NOW(), updated_at = NOW()
          WHERE business_id = $2
          RETURNING business_id, business_name, status`,
-        [status, id]
+        [status, id, req.user.userId]
       );
 
       await client.query(

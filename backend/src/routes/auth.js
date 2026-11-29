@@ -6,9 +6,12 @@ import passport from 'passport';
 import pool from '../config/database.js';
 import config from '../config/index.js';
 import { success, error } from '../utils/response.js';
-import { isValidKenyanPhone, isValidEmail, validateRequired } from '../utils/validation.js';
+import {
+  isValidKenyanPhone, isValidEmail, validateRequired,
+  normalizePhone, normalizeEmail, normalizeIdentifier,
+} from '../utils/validation.js';
 import { requireAuth } from '../middleware/auth.js';
-import { authLimiter, otpLimiter } from '../middleware/rateLimit.js';
+import { loginLimiter, registerLimiter, verifyOtpLimiter, otpLimiter } from '../middleware/rateLimit.js';
 import logger from '../utils/logger.js';
 import { sendOtpEmail } from '../services/emailService.js';
 import { sendOtpSms } from '../services/smsService.js';
@@ -76,15 +79,18 @@ function detectIdentifierType(identifier) {
  */
 async function findUserByIdentifier(identifier) {
   const { isEmail } = detectIdentifierType(identifier);
-  const column = isEmail ? 'u.email' : 'u.phone';
+  // Emails are matched case-insensitively: older accounts may have been
+  // stored with capitals (phone keyboards auto-capitalize the first letter).
+  const column = isEmail ? 'LOWER(u.email)' : 'u.phone';
   const result = await pool.query(
     `SELECT u.user_id, u.full_name, u.phone, u.email, u.password_hash,
             u.verification_tier, u.status,
             a.role as admin_role
      FROM users u
      LEFT JOIN admin_users a ON u.user_id = a.user_id AND a.is_active = true
-     WHERE ${column} = $1`,
-    [identifier]
+     WHERE ${column} = $1
+     ORDER BY u.created_at ASC`,
+    [isEmail ? normalizeEmail(identifier) : identifier]
   );
   return result.rows[0] || null;
 }
@@ -152,10 +158,10 @@ async function verifyStoredOtp(identifier, otp) {
 // POST /api/auth/register
 // ---------------------------------------------------------------------------
 
-router.post('/register', authLimiter, async (req, res, next) => {
+router.post('/register', registerLimiter, async (req, res, next) => {
   try {
     const {
-      full_name, phone, email, password,
+      full_name, password,
       terms_version, privacy_version,
       marketing_sms_opt_in, marketing_email_opt_in,
     } = req.body;
@@ -165,8 +171,12 @@ router.post('/register', authLimiter, async (req, res, next) => {
       return res.status(400).json(error(`Missing required fields: ${missing.join(', ')}`, 'VALIDATION_ERROR'));
     }
 
+    // Accept 07XX…, 254…, +254… etc. and store one canonical form.
+    const phone = normalizePhone(req.body.phone);
+    const email = req.body.email ? normalizeEmail(req.body.email) : null;
+
     if (!isValidKenyanPhone(phone)) {
-      return res.status(400).json(error('Invalid Kenyan phone number format. Use +254XXXXXXXXX', 'INVALID_PHONE'));
+      return res.status(400).json(error('Invalid phone number. Use a Kenyan number like 0712 345 678 or +254712345678', 'INVALID_PHONE'));
     }
 
     if (email && !isValidEmail(email)) {
@@ -174,11 +184,23 @@ router.post('/register', authLimiter, async (req, res, next) => {
     }
 
     const existingUser = await pool.query(
-      'SELECT user_id FROM users WHERE phone = $1 OR (email = $2 AND email IS NOT NULL)',
+      `SELECT phone = $1 AS phone_match, google_id IS NOT NULL AS has_google
+       FROM users
+       WHERE phone = $1 OR ($2::text IS NOT NULL AND LOWER(email) = $2)`,
       [phone, email]
     );
     if (existingUser.rows.length > 0) {
-      return res.status(409).json(error('User with this phone or email already exists', 'USER_EXISTS'));
+      const phoneTaken = existingUser.rows.some((r) => r.phone_match);
+      const googleAccount = existingUser.rows.some((r) => !r.phone_match && r.has_google);
+      const message = phoneTaken
+        ? 'An account with this phone number already exists. Please sign in instead (use "OTP" on the sign-in page if you forgot your password).'
+        : googleAccount
+          ? 'An account with this email already exists (created with Google). Please sign in using "Continue with Google".'
+          : 'An account with this email already exists. Please sign in instead, or leave the email blank.';
+      logger.info('Registration blocked: account already exists', {
+        phone, email, reason: phoneTaken ? 'phone_exists' : 'email_exists', ip: req.ip,
+      });
+      return res.status(409).json(error(message, phoneTaken ? 'PHONE_EXISTS' : 'EMAIL_EXISTS'));
     }
 
     let passwordHash = null;
@@ -241,7 +263,7 @@ router.post('/register', authLimiter, async (req, res, next) => {
 
 router.post('/request-otp', otpLimiter, async (req, res, next) => {
   try {
-    const { identifier } = req.body;
+    const identifier = normalizeIdentifier(req.body.identifier);
 
     if (!identifier) {
       return res.status(400).json(error('Phone number or email is required', 'VALIDATION_ERROR'));
@@ -255,7 +277,7 @@ router.post('/request-otp', otpLimiter, async (req, res, next) => {
       }
     } else {
       if (!isValidKenyanPhone(identifier)) {
-        return res.status(400).json(error('Invalid Kenyan phone number format. Use +254XXXXXXXXX', 'INVALID_PHONE'));
+        return res.status(400).json(error('Invalid phone number. Use a Kenyan number like 0712 345 678 or +254712345678', 'INVALID_PHONE'));
       }
     }
 
@@ -302,9 +324,10 @@ router.post('/request-otp', otpLimiter, async (req, res, next) => {
 // POST /api/auth/verify-otp
 // ---------------------------------------------------------------------------
 
-router.post('/verify-otp', authLimiter, async (req, res, next) => {
+router.post('/verify-otp', verifyOtpLimiter, async (req, res, next) => {
   try {
-    const { identifier, otp } = req.body;
+    const identifier = normalizeIdentifier(req.body.identifier);
+    const otp = typeof req.body.otp === 'string' ? req.body.otp.trim() : req.body.otp;
 
     if (!identifier || !otp) {
       return res.status(400).json(error('Identifier and OTP are required', 'VALIDATION_ERROR'));
@@ -410,9 +433,10 @@ router.post('/verify-otp', authLimiter, async (req, res, next) => {
 // POST /api/auth/login  (password-based)
 // ---------------------------------------------------------------------------
 
-router.post('/login', authLimiter, async (req, res, next) => {
+router.post('/login', loginLimiter, async (req, res, next) => {
   try {
-    const { identifier, password } = req.body;
+    const identifier = normalizeIdentifier(req.body.identifier);
+    const { password } = req.body;
 
     if (!identifier || !password) {
       return res.status(400).json(error('Identifier and password are required', 'VALIDATION_ERROR'));
@@ -598,14 +622,14 @@ router.get(
 
 router.patch('/google/phone', requireAuth, async (req, res, next) => {
   try {
-    const { phone } = req.body;
+    const phone = normalizePhone(req.body.phone);
 
     if (!phone) {
       return res.status(400).json(error('Phone number is required', 'VALIDATION_ERROR'));
     }
 
     if (!isValidKenyanPhone(phone)) {
-      return res.status(400).json(error('Invalid Kenyan phone number format. Use +254XXXXXXXXX', 'INVALID_PHONE'));
+      return res.status(400).json(error('Invalid phone number. Use a Kenyan number like 0712 345 678 or +254712345678', 'INVALID_PHONE'));
     }
 
     // Check uniqueness

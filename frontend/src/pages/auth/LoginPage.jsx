@@ -11,6 +11,15 @@ import useAuthStore from '@/store/useAuthStore';
 
 const TABS = ['google', 'password', 'otp'];
 
+// Show the server's message, or say plainly when the phone has no connection
+// (previously both cases looked like the page silently doing nothing).
+function errorMessage(err, fallback) {
+  if (!err.response) {
+    return 'Could not reach Tafuta. Please check your internet connection and try again.';
+  }
+  return err.response.data?.error?.message || fallback;
+}
+
 export default function LoginPage() {
   const navigate = useNavigate();
   const { setAuth } = useAuthStore();
@@ -44,7 +53,7 @@ export default function LoginPage() {
       const response = await authAPI.login({ identifier: data.identifier, password: data.password });
       await finishLogin(response.data.data.token);
     } catch (err) {
-      setError(err.response?.data?.error?.message || 'Login failed. Please try again.');
+      setError(errorMessage(err, 'Login failed. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -62,7 +71,7 @@ export default function LoginPage() {
       setOtpChannel(response.data.data?.channel || 'phone');
       setOtpSent(true);
     } catch (err) {
-      setError(err.response?.data?.error?.message || 'Failed to send OTP. Please try again.');
+      setError(errorMessage(err, 'Failed to send OTP. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -75,7 +84,7 @@ export default function LoginPage() {
       const response = await authAPI.verifyOTP({ identifier: data.identifier, otp: data.otp });
       await finishLogin(response.data.data.token);
     } catch (err) {
-      setError(err.response?.data?.error?.message || 'Invalid OTP. Please try again.');
+      setError(errorMessage(err, 'Invalid OTP. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -146,7 +155,7 @@ export default function LoginPage() {
             <label className="text-sm font-medium mb-2 block">Phone Number or Email</label>
             <Input
               type="text"
-              placeholder="+254712345678 or you@example.com"
+              placeholder="0712 345 678 or you@example.com"
               autoComplete="username"
               {...register('identifier', { required: 'Phone number or email is required' })}
             />
@@ -182,7 +191,7 @@ export default function LoginPage() {
             <label className="text-sm font-medium mb-2 block">Phone Number or Email</label>
             <Input
               type="text"
-              placeholder="+254712345678 or you@example.com"
+              placeholder="0712 345 678 or you@example.com"
               autoComplete="username"
               disabled={otpSent}
               {...register('identifier', { required: 'Phone number or email is required' })}

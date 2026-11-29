@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
-import { Building2, CheckCircle, Phone } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCircle, Phone } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Alert, AlertDescription } from '@/components/ui/Alert';
 import { Spinner } from '@/components/ui/Spinner';
 import { authAPI, userAPI } from '@/lib/api';
 import useAuthStore from '@/store/useAuthStore';
+import { cn, normalizePhone } from '@/lib/utils';
+
+const FIELD_ORDER = ['full_name', 'phone', 'email', 'password', 'confirm_password', 'terms'];
+const INPUT_CLASS = 'bg-white border-0 text-foreground placeholder:text-muted-foreground';
+const INPUT_ERROR_CLASS = 'ring-4 ring-red-600 ring-offset-0';
 
 const BENEFITS = [
   { title: 'Free Directory Listing', desc: 'Your business appears in search results at no cost' },
@@ -20,6 +25,8 @@ export default function RegisterPage() {
   const navigate = useNavigate();
   const { setAuth } = useAuthStore();
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
+  const errorBannerRef = useRef(null);
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
@@ -27,7 +34,7 @@ export default function RegisterPage() {
   const [step, setStep] = useState('register'); // 'register' | 'verify'
   const [registeredPhone, setRegisteredPhone] = useState('');
 
-  const { register, handleSubmit, watch, formState: { errors } } = useForm();
+  const { register, handleSubmit, watch, formState: { errors, submitCount } } = useForm();
   const { register: registerOtp, handleSubmit: handleSubmitOtp, formState: { errors: otpErrors } } = useForm();
 
   const password = watch('password');
@@ -46,26 +53,52 @@ export default function RegisterPage() {
     setResendCountdown(60);
   };
 
+  // Bring the big error banner into view whenever a server error appears —
+  // on a phone the top of the form is usually scrolled off-screen.
+  useEffect(() => {
+    if (error && step === 'register') {
+      errorBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [error, step]);
+
+  const fieldErrors = FIELD_ORDER
+    .filter((name) => errors[name])
+    .map((name) => errors[name].message);
+  const showErrorBanner = !!error || (submitCount > 0 && fieldErrors.length > 0);
+
   const onSubmit = async (data) => {
     setError('');
+    setErrorCode('');
     setMessage('');
     setLoading(true);
     try {
-      const cleanPhone = data.phone.replace(/[\s\-()]/g, '');
+      const cleanPhone = normalizePhone(data.phone);
       const response = await authAPI.register({
         full_name: data.full_name.trim(),
         phone: cleanPhone,
-        email: data.email || undefined,
+        email: data.email?.trim() || undefined,
         password: data.password,
         terms_version: '1.0',
         privacy_version: '1.0',
       });
       setRegisteredPhone(cleanPhone);
-      setMessage('OTP sent. Please check your phone.');
-      startResendCountdown();
+      if (response.data?.data?.otp_sent === false) {
+        // Account exists now, but the SMS failed — let them resend straight away.
+        setMessage('Your account was created, but we could not send the SMS code. Please tap "Resend OTP".');
+      } else {
+        setMessage('OTP sent. Please check your phone.');
+        startResendCountdown();
+      }
       setStep('verify');
     } catch (err) {
-      setError(err.response?.data?.error?.message || 'Registration failed. Please try again.');
+      const apiError = err.response?.data?.error;
+      setErrorCode(apiError?.code || '');
+      setError(
+        apiError?.message
+          || (err.response
+            ? 'Registration failed. Please try again.'
+            : 'Could not reach Tafuta. Please check your internet connection and try again.'),
+      );
     } finally {
       setLoading(false);
     }
@@ -220,19 +253,14 @@ export default function RegisterPage() {
           </Link>
         </p>
 
-        {error && (
-          <div className="bg-white/20 border border-white/30 rounded-lg px-4 py-3 mb-4">
-            <p className="text-sm text-white font-medium">{error}</p>
-          </div>
-        )}
-
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div>
             <label className="text-sm font-semibold text-white mb-1.5 block">Full Name</label>
             <Input
               type="text"
               placeholder="Jane Wambua"
-              className="bg-white border-0 text-foreground placeholder:text-muted-foreground"
+              className={cn(INPUT_CLASS, errors.full_name && INPUT_ERROR_CLASS)}
+              aria-invalid={!!errors.full_name}
               {...register('full_name', {
                 validate: value => {
                   const t = value?.trim() || '';
@@ -251,14 +279,15 @@ export default function RegisterPage() {
             <label className="text-sm font-semibold text-white mb-1.5 block">Phone Number</label>
             <Input
               type="tel"
-              placeholder="+254 712 345 678"
-              className="bg-white border-0 text-foreground placeholder:text-muted-foreground"
+              placeholder="0712 345 678"
+              className={cn(INPUT_CLASS, errors.phone && INPUT_ERROR_CLASS)}
+              aria-invalid={!!errors.phone}
               {...register('phone', {
                 validate: value => {
-                  const cleaned = (value?.trim() || '').replace(/[\s\-()]/g, '');
-                  if (!cleaned) return 'Please enter your phone number';
-                  if (!/^\+(?:254|1)\d{5,18}$/.test(cleaned))
-                    return 'Phone must start with +254 (Kenya) or +1 (USA)';
+                  const raw = value?.trim() || '';
+                  if (!raw) return 'Please enter your phone number';
+                  if (!/^\+(?:254|1)\d{5,18}$/.test(normalizePhone(raw)))
+                    return 'Enter a valid phone number, e.g. 0712 345 678 or +254 712 345 678';
                   return true;
                 },
               })}
@@ -267,7 +296,7 @@ export default function RegisterPage() {
               <p className="text-xs text-white font-semibold mt-1">⚠ {errors.phone.message}</p>
             ) : (
               <p className="text-xs text-white/60 mt-1">
-                Include country code, e.g. +254 712 345 678
+                e.g. 0712 345 678 or +254 712 345 678
               </p>
             )}
           </div>
@@ -279,7 +308,8 @@ export default function RegisterPage() {
             <Input
               type="email"
               placeholder="jane@example.com"
-              className="bg-white border-0 text-foreground placeholder:text-muted-foreground"
+              className={cn(INPUT_CLASS, errors.email && INPUT_ERROR_CLASS)}
+              aria-invalid={!!errors.email}
               {...register('email', {
                 validate: value => {
                   const t = value?.trim() || '';
@@ -300,7 +330,8 @@ export default function RegisterPage() {
             <Input
               type="password"
               placeholder="At least 8 characters"
-              className="bg-white border-0 text-foreground placeholder:text-muted-foreground"
+              className={cn(INPUT_CLASS, errors.password && INPUT_ERROR_CLASS)}
+              aria-invalid={!!errors.password}
               {...register('password', {
                 validate: value => {
                   if (!value) return 'Please create a password';
@@ -319,7 +350,8 @@ export default function RegisterPage() {
             <Input
               type="password"
               placeholder="Repeat your password"
-              className="bg-white border-0 text-foreground placeholder:text-muted-foreground"
+              className={cn(INPUT_CLASS, errors.confirm_password && INPUT_ERROR_CLASS)}
+              aria-invalid={!!errors.confirm_password}
               {...register('confirm_password', {
                 validate: value => {
                   if (!value) return 'Please confirm your password';
@@ -349,6 +381,39 @@ export default function RegisterPage() {
           </div>
           {errors.terms && (
             <p className="text-xs text-white font-semibold">⚠ {errors.terms.message}</p>
+          )}
+
+          {showErrorBanner && (
+            <div
+              ref={errorBannerRef}
+              role="alert"
+              aria-live="assertive"
+              className="rounded-xl border-4 border-red-600 bg-white p-4 shadow-lg"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-7 w-7 shrink-0 text-red-600" />
+                <div className="min-w-0">
+                  <p className="text-base font-extrabold text-red-700">
+                    {error ? 'We could not create your account' : 'Please fix the following to continue'}
+                  </p>
+                  {error ? (
+                    <p className="mt-1 text-sm font-medium text-gray-900">{error}</p>
+                  ) : (
+                    <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm font-medium text-gray-900">
+                      {fieldErrors.map((msg) => <li key={msg}>{msg}</li>)}
+                    </ul>
+                  )}
+                  {['PHONE_EXISTS', 'EMAIL_EXISTS', 'USER_EXISTS'].includes(errorCode) && (
+                    <Link
+                      to="/login"
+                      className="mt-3 inline-block rounded-md bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
+                    >
+                      Go to Sign In
+                    </Link>
+                  )}
+                </div>
+              </div>
+            </div>
           )}
 
           <Button

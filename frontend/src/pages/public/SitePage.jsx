@@ -78,8 +78,13 @@ export default function SitePage() {
   const palette = (previewPaletteId && previewPalette) || business.color_palette || null;
   return (
     <>
+      {business.preview && (
+        <div className="sticky top-0 z-50 bg-red-600 text-white text-sm font-semibold px-4 py-2 text-center">
+          Private preview — this website is NOT live yet. Only the business owner and Tafuta staff can see it.
+        </div>
+      )}
       {previewTemplate && (
-        <div className="sticky top-0 z-50 bg-amber-500 text-white text-xs font-medium px-4 py-1.5 flex items-center justify-between">
+        <div className={`sticky ${business.preview ? "top-9" : "top-0"} z-50 bg-amber-500 text-white text-xs font-medium px-4 py-1.5 flex items-center justify-between`}>
           <span>
             Preview: <strong className="capitalize">{previewTemplate}</strong> template
             {previewPalette && <> · <strong>{previewPalette.title}</strong> colors</>}

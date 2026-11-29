@@ -3,11 +3,26 @@ import { success, error } from '../utils/response.js';
 import pool from '../config/database.js';
 import { readAppConfig, getBusinessFolder, listImagesForType } from '../services/media.js';
 import { redactHiddenCoordinates } from '../utils/location.js';
+import { optionalAuth } from '../middleware/auth.js';
+import { checkBusinessPermission } from '../utils/permissions.js';
 
 const router = express.Router();
 
+// May the signed-in requester see this business's site before it is live?
+// Tafuta admins and anyone with a role on the business (owner/admin/employee).
+async function canPreview(user, businessId) {
+  if (!user) return false;
+  if (user.isAdmin) return true;
+  const { hasPermission } = await checkBusinessPermission(user.userId, businessId);
+  return hasPermission;
+}
+
 // GET /api/site/:tag — Public one-page business site
-router.get('/:tag', async (req, res, next) => {
+// Visitors only see it once it's live (website_enabled / paid hosting).
+// Owners, their staff and Tafuta admins can always see a private preview
+// (response has preview: true) so the site can be reviewed before payment —
+// no need to switch the site on for everyone just to show the customer.
+router.get('/:tag', optionalAuth, async (req, res, next) => {
   try {
     const { tag } = req.params;
 
@@ -22,6 +37,7 @@ router.get('/:tag', async (req, res, next) => {
          b.logo_url,
          b.verification_tier,
          b.content_json,
+         b.status,
          EXISTS (
            SELECT 1 FROM service_subscriptions ss
            WHERE ss.business_id = b.business_id
@@ -37,7 +53,7 @@ router.get('/:tag', async (req, res, next) => {
              AND (ss.expiration_date IS NULL OR ss.expiration_date > CURRENT_DATE)
          ) AS has_website_commerce
        FROM businesses b
-       WHERE b.business_tag = $1 AND b.status = 'active'`,
+       WHERE b.business_tag = $1 AND b.status <> 'deleted'`,
       [tag]
     );
 
@@ -51,9 +67,14 @@ router.get('/:tag', async (req, res, next) => {
     // Access control: explicit false → always blocked.
     // Not set → require active website_hosting subscription.
     const websiteEnabled = c.website_enabled;
-    if (websiteEnabled === false || (websiteEnabled === undefined && !b.has_website_hosting)) {
+    const isLive = b.status === 'active'
+      && !(websiteEnabled === false || (websiteEnabled === undefined && !b.has_website_hosting));
+    const isPreview = !isLive && await canPreview(req.user, b.business_id);
+    if (!isLive && !isPreview) {
       return res.status(404).json(error('Website not available', 'WEBSITE_DISABLED'));
     }
+    // Preview responses are per-user; make sure no proxy/browser cache shares them.
+    res.set('Cache-Control', 'private, no-store');
     const mediaPrimary = c.media || {};
 
     // Load photos from the filesystem (best-effort — empty if folder missing)
@@ -84,6 +105,7 @@ router.get('/:tag', async (req, res, next) => {
       site_template: c.site_template || 'classic',
       color_palette: c.color_palette || null,
       website_enabled: websiteEnabled === true || b.has_website_hosting,
+      preview: isPreview,
       locally_owned: c.locally_owned === true,
       commerce_enabled: b.has_website_commerce === true,
       profile: c.profile?.en || {},
