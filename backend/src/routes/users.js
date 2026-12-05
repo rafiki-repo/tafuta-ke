@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { requireAuth } from '../middleware/auth.js';
 import { success, error } from '../utils/response.js';
-import { isValidEmail, isValidKenyanPhone, normalizePhone } from '../utils/validation.js';
+import { isValidEmail, isValidKenyanPhone, normalizePhone, normalizeEmail } from '../utils/validation.js';
 import { getUserBusinesses } from '../utils/permissions.js';
 import pool from '../config/database.js';
 import config from '../config/index.js';
@@ -99,7 +99,8 @@ router.get('/me', requireAuth, async (req, res, next) => {
 // PATCH /api/users/me - Update user profile
 router.patch('/me', requireAuth, async (req, res, next) => {
   try {
-    const { full_name, nickname, email, language, marketing_sms_opt_in, marketing_email_opt_in, password } = req.body;
+    const { full_name, nickname, language, marketing_sms_opt_in, marketing_email_opt_in, password } = req.body;
+    const email = req.body.email ? normalizeEmail(req.body.email) : req.body.email;
 
     // Validate email if provided
     if (email && !isValidEmail(email)) {
@@ -109,7 +110,7 @@ router.patch('/me', requireAuth, async (req, res, next) => {
     // Check if email is already taken by another user
     if (email) {
       const emailCheck = await pool.query(
-        'SELECT user_id FROM users WHERE email = $1 AND user_id != $2',
+        'SELECT user_id FROM users WHERE LOWER(email) = $1 AND user_id != $2',
         [email, req.user.userId]
       );
       if (emailCheck.rows.length > 0) {
@@ -362,12 +363,12 @@ router.post('/me/confirm-phone-change', requireAuth, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 router.post('/me/request-email-change', requireAuth, async (req, res, next) => {
   try {
-    const { email } = req.body;
+    const email = normalizeEmail(req.body.email);
     if (!email || !isValidEmail(email)) {
       return res.status(400).json(error('Valid email address required', 'VALIDATION_ERROR'));
     }
     const existing = await pool.query(
-      'SELECT user_id FROM users WHERE email = $1 AND user_id != $2',
+      'SELECT user_id FROM users WHERE LOWER(email) = $1 AND user_id != $2',
       [email, req.user.userId]
     );
     if (existing.rows.length > 0) {
@@ -386,7 +387,8 @@ router.post('/me/request-email-change', requireAuth, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 router.post('/me/confirm-email-change', requireAuth, async (req, res, next) => {
   try {
-    const { email, otp } = req.body;
+    const email = normalizeEmail(req.body.email);
+    const { otp } = req.body;
     if (!email || !otp) {
       return res.status(400).json(error('Email and OTP required', 'VALIDATION_ERROR'));
     }

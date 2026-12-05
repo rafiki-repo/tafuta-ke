@@ -1,8 +1,8 @@
 # PRD-14: Business Status Management & Soft Delete
 
 **Product Requirements Document**
-**Version:** 1.0
-**Last Updated:** September 2026
+**Version:** 1.1
+**Last Updated:** December 2026
 **Status:** Implemented
 
 ---
@@ -56,7 +56,7 @@ This PRD documents a single generalized capability that replaces that gap: a pla
 ## 6. Ripple-Effect Audit
 
 **Unaffected (already correct before this change):**
-- Public storefront (`GET /api/businesses/:id`), search/listing (`search.js`), and subdomain site resolution (`site.js`) already whitelist `status = 'active'`, so a deleted business was already invisible there with no code changes required.
+- Public storefront (`GET /api/businesses/:id`), search/listing (`search.js`), and subdomain site resolution (`site.js`) already whitelist `status = 'active'`, so a deleted business was already invisible there with no code changes required. *(Update, Dec 2026: `site.js` now also lets the owner, business staff and Tafuta admins privately preview a `pending` or `suspended` business's site. `deleted` businesses still return 404 for everyone. See PRD-15 §4.8.)*
 - Invoice PDF generation (`invoice.js`) is unaffected — an invoice issued before a business was deleted still renders.
 - Admin-triggered subscription deactivation (cancelling a single paid service) remains unrestricted on a deleted business — cancelling a lingering service there is desirable housekeeping, not something to block.
 
@@ -75,6 +75,7 @@ This PRD documents a single generalized capability that replaces that gap: a pla
 ## 7. API
 
 - `PATCH /api/admin/businesses/:id/status` (new, `admin` level or higher) — body `{ status, reason }`, `status` one of `pending | active | suspended | deleted`. Rejects a no-op (new status equal to current) and a missing `reason`. Writes an `audit_logs` entry (`action: business_status_changed`, old/new status, reason) on every call.
+  - *(Dec 2026 fix)* Moving a business to `active` also sets `approved_at` (and `approved_by`) if they were never set, the same as the approve endpoint does. Before this fix, businesses activated here had `approved_at = NULL`. That crashed the admin Analytics business-growth chart, which groups businesses by `approved_at`. The growth query now also falls back to `COALESCE(approved_at, status_changed_at, created_at)` for older rows.
 - `GET /api/admin/businesses?status=deleted` now actually returns deleted businesses (previously always empty due to the query bug described above).
 - `POST /api/admin/businesses/:id/subscriptions` and `PATCH /api/admin/businesses/:id/toggle-website` (when `enabled: true`) now return `409 BUSINESS_DELETED` if the target business is deleted.
 - `POST /api/payments/initiate` now returns `409 BUSINESS_DELETED` if the business being paid for is deleted.

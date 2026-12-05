@@ -1,9 +1,9 @@
 # PRD-15: Business Website Templates & One-Page Site Builder
 
 **Product Requirements Document**
-**Version:** 1.4
-**Last Updated:** October 2026
-**Status:** Implemented — cart/book behind `website_commerce` paid subscription (see §4.7); billing type inherited from `website_hosting`; site URL is path-based, not subdomain (see §4.1, §4.5)
+**Version:** 1.5
+**Last Updated:** December 2026
+**Status:** Implemented — cart/book behind `website_commerce` paid subscription (see §4.7); billing type inherited from `website_hosting`; site URL is path-based, not subdomain (see §4.1, §4.5); private owner/admin preview before the site is live (see §4.8)
 
 ---
 
@@ -32,11 +32,11 @@ The public site is **not** pregenerated or server-rendered. `/site/:tag` is a cl
 
 - Route: `frontend/src/App.jsx` → `<Route path="/site/:tag" element={<SitePage />} />`
 - Page: `frontend/src/pages/public/SitePage.jsx` fetches `GET /api/site/:tag` on mount, then picks a template component from a lookup map keyed by `business.site_template` and renders it with the fetched data as its `business` prop.
-- Backend: `backend/src/routes/site.js` runs a live Postgres query per request (no caching layer), gates access on `content_json.website_enabled` / an active `website_hosting` subscription, and returns JSON — it never renders HTML.
+- Backend: `backend/src/routes/site.js` runs a live Postgres query per request (no caching layer), gates public access on `content_json.website_enabled` / an active `website_hosting` subscription, lets signed-in owners/staff/admins see a private preview regardless (§4.8), and returns JSON — it never renders HTML.
 
 **Public URL format:** `https://tafuta.ke/site/:business_tag` — path-based, not subdomain. The `business_tag` slug is set once when a business is created (editable by the owner from Basic Info). There is no `{subdomain}.tafuta.ke` routing; the legacy `subdomain` DB column is no longer written or read for this purpose.
 
-A `?template=<id>` query param on the `/site/:tag` URL overrides which design renders, without persisting anything — this is what powers the "Preview Classic / Bold / Minimal / Vibrant" links in the dashboard.
+A `?template=<id>` query param on the `/site/:tag` URL overrides which design renders, without persisting anything — this is what powers the "Preview Classic / Bold / Minimal / Vibrant" links in the dashboard. These links work before the site is live, because of the private preview (§4.8).
 
 ### 4.2 Data model
 
@@ -46,7 +46,7 @@ Everything lives in the `businesses.content_json` JSONB column (`backend/src/db/
 |---|---|---|
 | `site_template` | string | `"classic"` \| `"bold"` \| `"minimal"` \| `"vibrant"`, default `"classic"`. Free text, not a DB-constrained enum. |
 | `locally_owned` | boolean | Drives the "Locally Owned Business" badge (§4.4). Defaults to unset/false. |
-| `website_enabled` | boolean \| unset | Tri-state: explicit `false` always blocks the site; unset falls back to an active `website_hosting` subscription. |
+| `website_enabled` | boolean \| unset | Tri-state: explicit `false` always blocks the site for the public; unset falls back to an active `website_hosting` subscription. Never blocks the private preview (§4.8). |
 | `profile.en.{tagline,description,how_to_find}` | string | English-only; no other locale exists despite PRD-04's original multi-language mockup. |
 | `contact.{phone,email,whatsapp,website}` | string | `website` is a single generic outbound link field — there's no dedicated Facebook/Instagram field. |
 | `location.{street_address,city,region,postal_code}` | string | Freeform text entered by the owner; never geocoded or verified (see §6). |
@@ -89,6 +89,7 @@ Both routes render the same JSX, but the component switches behaviour based on `
 | Website toggle | Toggle switch — flips `website_enabled` immediately via `PATCH /api/admin/businesses/:id/toggle-website` | Not shown if inactive. If inactive, shows "Activate Website" button that opens a payment modal. |
 | Toggle when no subscription | Allowed (admin override) | N/A — owner sees payment modal instead |
 | Website already live | Toggle switch visible | Green status badge + site link |
+| Website off — preview | "Preview website (private)" link, plus a note that the site does **not** need to be switched on to show the customer | "Preview your website (only you can see it)" link next to "Activate Website" |
 
 The `PATCH` toggle endpoint updates only `website_enabled` inside `content_json` using `jsonb_set` — it does not touch any other key. The main form save (`businessAPI.update`) preserves `website_enabled` from the current DB value, so saving the form after toggling never overwrites the toggle state.
 
@@ -149,6 +150,32 @@ The WhatsApp ordering and booking layer (`_booking.jsx`) is a paid add-on, gated
 All contact buttons (Phone, WhatsApp, Email, website link), the business info, gallery, and hours remain fully visible. The site is still functional for discovery; it just has no ordering layer.
 
 **Admin can also grant the subscription** directly from `/admin/businesses/:id/edit` → Services tab → Grant, without requiring the owner to pay.
+
+
+### 4.8 Private preview before the site is live
+
+**Problem it solves:** the only way to show a customer their site used to be switching `website_enabled` on — which made the site public to everyone before they had paid.
+
+**Behaviour:** `GET /api/site/:tag` accepts an optional `Authorization` header (`optionalAuth`). If the site is not publicly live, the request still succeeds when the signed-in user is:
+
+- a Tafuta admin (`isAdmin` in the JWT), or
+- anyone with a role on the business in `user_business_roles` (owner, admin or employee).
+
+Everyone else still gets `404 WEBSITE_DISABLED`, exactly as before.
+
+| Requester | Site live | Site off, or business `pending`/`suspended` | Business `deleted` |
+|---|---|---|---|
+| Public visitor / signed out | Site shown | 404 | 404 |
+| Owner, business staff, Tafuta admin | Site shown (`preview: false`) | Site shown with `preview: true` | 404 |
+
+**Response and UI:**
+
+- The response carries `preview: true` when it was served only because of the preview rule.
+- `SitePage.jsx` shows a sticky red banner: *"Private preview — this website is NOT live yet. Only the business owner and Tafuta staff can see it."*
+- Preview responses send `Cache-Control: private, no-store`. Live public responses keep normal caching.
+- Every response sends `Vary: Authorization`, because the same URL can return a 404 to a visitor and a preview to the owner.
+
+**Limitation:** the customer must be signed in to their Tafuta account to see the preview. There is no shareable, signed-out preview link.
 
 ## 5. Future / Not Yet Built
 

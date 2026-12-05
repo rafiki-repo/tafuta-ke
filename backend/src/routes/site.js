@@ -24,6 +24,9 @@ async function canPreview(user, businessId) {
 // no need to switch the site on for everyone just to show the customer.
 router.get('/:tag', optionalAuth, async (req, res, next) => {
   try {
+    // The answer can differ by viewer (404 for visitors, preview for the
+    // owner), so caches must key on the Authorization header.
+    res.set('Vary', 'Authorization');
     const { tag } = req.params;
 
     const result = await pool.query(
@@ -73,8 +76,11 @@ router.get('/:tag', optionalAuth, async (req, res, next) => {
     if (!isLive && !isPreview) {
       return res.status(404).json(error('Website not available', 'WEBSITE_DISABLED'));
     }
-    // Preview responses are per-user; make sure no proxy/browser cache shares them.
-    res.set('Cache-Control', 'private, no-store');
+    // Only previews are per-user and must never be cached; live public sites
+    // keep their normal caching behaviour.
+    if (isPreview) {
+      res.set('Cache-Control', 'private, no-store');
+    }
     const mediaPrimary = c.media || {};
 
     // Load photos from the filesystem (best-effort — empty if folder missing)
