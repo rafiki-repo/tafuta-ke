@@ -1,8 +1,8 @@
 # PRD-01: Authentication & User Management
 
 **Product Requirements Document**
-**Version**: 1.1
-**Last Updated**: Mar 5, 2026
+**Version**: 1.2
+**Last Updated**: Dec 5, 2026
 **Status**: Draft
 
 ---
@@ -251,6 +251,16 @@ All login methods accept a single **identifier** field that is either a phone nu
 
 - **Phone** (`+254…`) → OTP delivered via VintEx SMS; password lookup by phone column
 - **Email** (`user@example.com`) → OTP delivered via Mailgun; password lookup by email column
+
+**Normalization (backend `utils/validation.js`, mirrored in frontend `lib/utils.js`):**
+
+- **Phone numbers** are converted to the canonical `+254XXXXXXXXX` form before every lookup and before storing, on register, login, OTP request/verify, Google phone capture and profile phone change.
+  - Spaces, dashes, dots and brackets are stripped.
+  - `07…` / `01…`, `2547…` and `7…` (9 digits) all become `+2547…`.
+  - Users can type the number the way they normally write it.
+- **Emails** are trimmed and lowercased before storing, and every lookup compares `LOWER(email)`. This covers password/OTP login, registration duplicate check, Google sign-in account matching, and the profile email-change duplicate checks.
+  - Older accounts stored with capitals (phone keyboards often capitalize the first letter) still match.
+  - There is not yet a case-insensitive unique index on `users.email`. If two accounts differ only in capitalization, lookups pick the older one.
 
 ### 1. OTP Login (Primary)
 
@@ -624,9 +634,23 @@ otp_sessions:
 - CSRF protection via SameSite cookie attribute
 
 ### Rate Limiting
-- Login attempts: 25 per identifier per 15 minutes
-- OTP requests: 10 per identifier per minute
-- Registration: no rate limit
+
+*As implemented in `backend/src/middleware/rateLimit.js` (updated Dec 2026). All limits are counted **per IP address**, not per identifier.*
+
+| Endpoint | Limit | What counts |
+|---|---|---|
+| `POST /auth/login` | 10 per 15 min | Failed attempts only |
+| `POST /auth/register` | 10 per 15 min | Failed attempts only |
+| `POST /auth/verify-otp` | 10 per 15 min | Failed attempts only |
+| `POST /auth/request-otp` | 3 per hour | Every request |
+
+- Each endpoint has its **own** counter. Previously one shared counter (5 failures per 15 minutes) covered register, login and verify-otp together. A few mistyped registration fields plus one wrong password could lock a user out of signing in.
+- Headroom matters because many Kenyan mobile users share a carrier-NAT IP address.
+
+### Client error handling
+- The frontend's global "session expired" handler (401 → clear token, redirect to `/login`) skips the sign-in endpoints (`/auth/login`, `/auth/register`, `/auth/request-otp`, `/auth/verify-otp`). A 401 there means wrong credentials. Redirecting reloaded the page and wiped the error message, so users saw the login screen again with no explanation.
+- Login and registration show a "Could not reach Tafuta. Please check your internet connection" message when there is no network response.
+- Registration shows a prominent error box directly above the **Create Account** button listing every problem. If the account already exists, it shows a specific message (phone vs. email vs. Google account) and a "Go to Sign In" button.
 
 ### Safety Limits
 - Max 30 failed OTP requests in a row locks account for 24 hours
