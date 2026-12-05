@@ -529,7 +529,7 @@ router.get(
     try {
       const profile = req.user; // set by passport verify callback
       const googleId = profile.id;
-      const googleEmail = profile.emails?.[0]?.value;
+      const googleEmail = normalizeEmail(profile.emails?.[0]?.value);
       const displayName = profile.displayName || '';
 
       if (!googleEmail) {
@@ -559,7 +559,9 @@ router.get(
                   a.role as admin_role
            FROM users u
            LEFT JOIN admin_users a ON u.user_id = a.user_id AND a.is_active = true
-           WHERE u.email = $1`,
+           WHERE LOWER(u.email) = $1
+           ORDER BY u.created_at ASC
+           LIMIT 1`,
           [googleEmail]
         );
         if (byEmail.rows.length > 0) {
